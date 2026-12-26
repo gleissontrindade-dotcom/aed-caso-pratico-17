@@ -1,0 +1,519 @@
+---
+title: "Saúde Psicológica e Bem-estar dos Alunos"
+subtitle: "Unidade curricular: Análise Exploratória de Dados · Licenciatura em Ciência de Dados, Iscte, 2026/2027 · Caso Prático 17 · Grupo 2 (turma CD-PL-A1)"
+author:
+  - "Afonso Martim Branco Nunes"
+  - "Duarte Tavares Alexandre"
+  - "Gleisson Carlos Trindade Carvalho Cruz"
+  - "Pedro Moás Valente"
+  - "Rafael Pereira Domingues"
+title-block-banner: true
+date: today
+date-format: "DD/MM/YYYY"
+lang: pt
+format:
+  html:
+    embed-resources: true
+    toc: true
+    toc-title: "Índice"
+    number-sections: true
+    theme: cosmo
+execute:
+  echo: false
+  warning: false
+  message: false
+fig-width: 7
+fig-height: 4
+fig-dpi: 150
+editor: source
+---
+
+```{r}
+#| label: setup
+
+## Pacotes (instalar UMA SÓ VEZ, na consola):
+## install.packages(c("tidyverse", "readxl", "flextable"))
+library(tidyverse)
+library(readxl)
+library(flextable)
+
+## Cores
+cor_genero <- c("Masculino" = "#257de0", "Feminino" = "#f47230",
+                "Outro" = "#00b894", "Prefiro não responder" = "#f2a600")
+cor_ciclo  <- c("3.º Ciclo" = "#257de0", "Ensino secundário" = "#f47230")
+azul <- "#257de0"
+
+tema <- theme_minimal(base_size = 11) +
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank(),
+        plot.title = element_text(face = "bold"),
+        legend.position = "top")
+theme_set(tema)
+
+## Tabelas: flextable no html, kable no pdf
+tabela <- function(df, digitos = 1) {
+  if (knitr::is_html_output()) {
+    ft <- flextable(df)
+    ft <- colformat_double(ft, digits = digitos, decimal.mark = ",", big.mark = "")
+    ft <- colformat_int(ft, big.mark = "")
+    ft <- bg(ft, bg = "#257de0", part = "header")
+    ft <- color(ft, color = "white", part = "header")
+    ft <- bold(ft, part = "header")
+    autofit(ft)
+  } else {
+    knitr::kable(df, digits = digitos, row.names = FALSE, format.args = list(decimal.mark = ","))
+  }
+}
+
+## Tabela de frequências
+freq <- function(x, nome = "Categoria") {
+  t <- table(x, useNA = "no")
+  df <- data.frame(Categoria = names(t), n = as.integer(t))
+  df$`%` <- df$n / sum(df$n) * 100
+  df$`% acumulada` <- cumsum(df$`%`)
+  df <- rbind(df, data.frame(Categoria = "Total", n = sum(df$n), `%` = 100,
+                             `% acumulada` = NA, check.names = FALSE))
+  names(df)[1] <- nome
+  df
+}
+
+## Medidas descritivas
+assimetria <- function(x) { x <- na.omit(x); m <- mean(x)
+  mean((x - m)^3) / mean((x - m)^2)^1.5 }
+medidas <- function(x) {
+  c("N (válidos)" = sum(!is.na(x)), "Omissos" = sum(is.na(x)),
+    "Média" = mean(x, na.rm = TRUE), "Mediana" = median(x, na.rm = TRUE),
+    "Moda" = as.numeric(names(which.max(table(x)))),
+    "Desvio-padrão" = sd(x, na.rm = TRUE),
+    "Mínimo" = min(x, na.rm = TRUE), "Máximo" = max(x, na.rm = TRUE),
+    "1.º quartil" = unname(quantile(x, .25, na.rm = TRUE)),
+    "3.º quartil" = unname(quantile(x, .75, na.rm = TRUE)),
+    "Assimetria" = assimetria(x))
+}
+f1 <- function(x, d = 1) sub("-", "−", formatC(round(x, d), format = "f", digits = d, decimal.mark = ","), fixed = TRUE)
+```
+
+```{r}
+#| label: dados
+
+## 1. Importar o ficheiro de Excel (já tratado na parte I)
+bd <- read_excel("AED_CP17_Saude_Grupo.xlsx", sheet = "Dados")
+
+## 2. Mudar o nome a variáveis
+bd <- bd |>
+  rename(idade            = P3,
+         satisfacao_vida  = P8_rec,
+         atividade_fisica = AF_Q554)
+
+## 99 = não resposta
+bd$atividade_fisica[bd$atividade_fisica == 99] <- NA
+n_omissos_af <- sum(is.na(bd$atividade_fisica))
+bd$af_resp <- bd$atividade_fisica                  # cópia sem imputação
+af_resp <- bd$atividade_fisica[!is.na(bd$atividade_fisica)]
+
+## 3. Imputar os valores omissos de atividade_fisica com a mediana
+mediana_af <- median(bd$atividade_fisica, na.rm = TRUE)
+bd$atividade_fisica[is.na(bd$atividade_fisica)] <- mediana_af
+
+## Fatores
+bd <- bd |>
+  mutate(genero = factor(genero, levels = 1:4,
+                         labels = c("Masculino", "Feminino", "Outro",
+                                    "Prefiro não responder")),
+         ciclo  = factor(cicloescolar, levels = 3:4,
+                         labels = c("3.º Ciclo", "Ensino secundário")))
+
+itens <- c(v38_ansiedade = "Boca seca",
+           v40_ansiedade = "Dificuldade em respirar",
+           v43_ansiedade = "Tremores",
+           v45_ansiedade = "Medo de entrar em pânico e fazer figura ridícula",
+           v51_ansiedade = "Quase a entrar em pânico",
+           v55_ansiedade = "Alterações no coração sem exercício",
+           v56_ansiedade = "Assustado sem boa razão")
+niveis_resp <- c("Não se aplicou nada", "Algumas vezes",
+                 "Muitas vezes", "A maior parte do tempo")
+
+## Índice de ansiedade = soma dos 7 itens (0 a 21), só com os 7 respondidos
+bd$ansiedade <- rowSums(bd[names(itens)])
+bd$nivel_ansiedade <- cut(bd$ansiedade, breaks = c(-1, 3, 5, 7, 9, 21),
+                          labels = c("Normal", "Leve", "Moderada",
+                                     "Severa", "Extremamente severa"))
+
+N <- nrow(bd)
+n_ans <- sum(!is.na(bd$ansiedade))
+
+## Idade pouco habitual para o ciclo (mesma regra da coluna alerta_idade_ciclo do Excel)
+n_sec_novos <- sum(bd$ciclo == "Ensino secundário" & bd$idade <= 13)
+n_alerta <- n_sec_novos + sum(bd$ciclo == "3.º Ciclo" & bd$idade >= 17)
+min_sec <- min(bd$idade[bd$ciclo == "Ensino secundário"])
+```
+
+# Introdução
+
+O estudo *Saúde Psicológica e Bem-estar* foi promovido pelo Ministério da Educação em 2022, depois do período de pandemia de Covid-19, para conhecer o estado da saúde psicológica e do bem-estar das crianças e jovens em idade escolar.
+
+Neste relatório analisamos um excerto desse estudo, com as respostas de `r N` alunos da região Norte, do 3.º ciclo e do ensino secundário. O objetivo do trabalho é responder a quatro perguntas:
+
+1. Quem são os alunos que responderam (género, idade, ciclo de escolaridade)?
+2. Quão satisfeitos estão com a sua vida?
+3. Com que frequência sentem sinais de ansiedade?
+4. Quanta atividade física praticam, e como se relacionam o bem-estar, a ansiedade e a atividade física?
+
+Nota: as percentagens e as médias estão arredondadas a uma casa decimal (por exemplo, 5,98% aparece como 6,0%) e as correlações a duas.^[As correlações foram calculadas pelo método de Spearman, adequado a escalas com poucos valores.]
+
+Antes da análise revimos os dados. Encontrámos três valores impossíveis: corrigimos dois códigos de ciclo escolar errados e deixámos em branco uma resposta fora da escala de ansiedade. As `r n_omissos_af` respostas em falta sobre atividade física foram substituídas pela mediana (`r mediana_af` dias) só nas análises que cruzam a atividade física com a satisfação e a ansiedade (correlações e @fig-af-sat), para não perdermos esses alunos. Nas restantes tabelas e gráficos da atividade física usamos apenas as respostas dadas.
+
+# Caracterização dos alunos inquiridos
+
+```{r}
+#| label: tbl-genero
+#| tbl-cap: "Alunos por género"
+tabela(freq(bd$genero, "Género"))
+```
+
+```{r}
+#| label: fig-genero
+#| fig-cap: "Distribuição dos alunos por género"
+#| fig-height: 3.2
+bd |> count(genero) |> mutate(p = n / sum(n)) |>
+  ggplot(aes(x = genero, y = n, fill = genero)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_text(aes(label = paste0(n, " (", f1(p * 100), "%)")), vjust = -0.4, size = 3.4) +
+  scale_fill_manual(values = cor_genero) +
+  scale_y_continuous(expand = expansion(mult = c(0, .12))) +
+  labs(x = NULL, y = "N.º de alunos")
+```
+
+```{r}
+p_fem  <- mean(bd$genero == "Feminino") * 100
+p_masc <- mean(bd$genero == "Masculino") * 100
+p_out  <- mean(bd$genero %in% c("Outro", "Prefiro não responder")) * 100
+```
+
+Há `r sum(bd$genero == "Feminino")` raparigas (`r f1(p_fem)`%) e `r sum(bd$genero == "Masculino")` rapazes (`r f1(p_masc)`%). Os outros `r sum(bd$genero %in% c("Outro", "Prefiro não responder"))` alunos (`r f1(p_out)`%) indicaram "Outro" ou preferiram não responder.
+
+```{r}
+#| label: tbl-ciclo
+#| tbl-cap: "Alunos por ciclo de escolaridade"
+tabela(freq(bd$ciclo, "Ciclo de escolaridade"))
+```
+
+```{r}
+#| label: tbl-idade
+#| tbl-cap: "Idade dos alunos (a 1 de setembro de 2021)"
+tabela(freq(bd$idade, "Idade (anos)"))
+```
+
+```{r}
+#| label: fig-idade
+#| fig-cap: "Distribuição da idade por ciclo de escolaridade (n.º de alunos)"
+#| fig-height: 4
+bd |> count(idade, ciclo) |>
+  complete(idade, ciclo, fill = list(n = 0)) |>
+  ggplot(aes(x = factor(idade), y = n, fill = ciclo)) +
+  geom_col(width = 0.8, position = position_dodge(width = 0.85)) +
+  geom_text(aes(label = n), position = position_dodge(width = 0.85),
+            vjust = -0.4, size = 2.8) +
+  scale_fill_manual(values = cor_ciclo, name = NULL) +
+  scale_y_continuous(expand = expansion(mult = c(0, .1))) +
+  labs(x = "Idade (anos)", y = "N.º de alunos")
+```
+
+Há um pouco mais de alunos do secundário (`r f1(mean(bd$ciclo == "Ensino secundário")*100)`%) do que do 3.º ciclo. As idades vão dos `r min(bd$idade)` aos `r max(bd$idade)` anos, com metade dos alunos com `r median(bd$idade)` anos ou menos. No 3.º ciclo, `r f1(mean(bd$idade[bd$ciclo == "3.º Ciclo"] %in% 12:14)*100)`% têm entre 12 e 14 anos e, no secundário, `r f1(mean(bd$idade[bd$ciclo == "Ensino secundário"] %in% 15:17)*100)`% têm entre 15 e 17.
+
+# Satisfação com a vida
+
+Os alunos indicaram a sua satisfação com a vida numa escala de 0 ("pior vida possível") a 10 ("melhor vida possível").
+
+```{r}
+#| label: tbl-sat
+#| tbl-cap: "Medidas descritivas: idade, satisfação com a vida e atividade física"
+fmt <- function(v) {
+  ifelse(names(v) %in% c("N (válidos)", "Omissos", "Mínimo", "Máximo", "Moda"),
+         format(round(v), big.mark = ""),
+         ifelse(abs(v - round(v)) < 1e-9, format(round(v)), f1(v, 1)))
+}
+m <- data.frame(Medida = names(medidas(bd$idade)),
+                `Idade` = fmt(medidas(bd$idade)),
+                `Satisfação com a vida (0-10)` = fmt(medidas(bd$satisfacao_vida)),
+                `Atividade física (dias/semana)` = fmt(medidas(bd$af_resp)),
+                check.names = FALSE)
+tabela(m)
+```
+
+```{r}
+#| label: fig-sat
+#| fig-cap: "Distribuição da satisfação com a vida"
+#| fig-height: 3.4
+bd |> filter(!is.na(satisfacao_vida)) |>
+  ggplot(aes(x = satisfacao_vida)) +
+  geom_histogram(binwidth = 1, fill = azul, colour = "white", linewidth = 0.6) +
+  geom_vline(aes(xintercept = mean(satisfacao_vida)), linetype = "dashed", colour = "grey30") +
+  annotate("text", x = mean(bd$satisfacao_vida, na.rm = TRUE) - 0.6, y = Inf, vjust = 1.5,
+           hjust = 1, size = 3.2, label = paste("Média =", f1(mean(bd$satisfacao_vida, na.rm = TRUE)))) +
+  scale_x_continuous(breaks = 0:10) +
+  labs(x = "Satisfação com a vida (0 = pior, 10 = melhor)", y = "N.º de alunos")
+```
+
+```{r}
+sat <- bd$satisfacao_vida
+p_alta  <- mean(sat >= 7, na.rm = TRUE) * 100
+p_baixa <- mean(sat <= 4, na.rm = TRUE) * 100
+```
+
+A nota média é `r f1(mean(sat, na.rm=TRUE))` e a mais frequente é `r names(which.max(table(sat)))`. `r f1(p_alta)`% dos alunos deram 7 ou mais. A distribuição é assimétrica à esquerda: as respostas juntam-se nas notas altas, mas `r f1(p_baixa)`% deram nota 4 ou menos.
+
+# Sinais de ansiedade
+
+Os alunos disseram com que frequência, na última semana, sentiram sete sinais de ansiedade (escala de 0 = "não se aplicou nada a mim" a 3 = "aplicou-se a mim a maior parte do tempo").
+
+```{r}
+#| label: tbl-itens
+#| tbl-cap: "Frequência de cada sinal de ansiedade (% de alunos que responderam)"
+t_itens <- bd |>
+  pivot_longer(all_of(names(itens)), names_to = "item", values_to = "resp") |>
+  filter(!is.na(resp)) |>
+  mutate(Sinal = itens[item], resp = factor(resp, 0:3, niveis_resp)) |>
+  count(Sinal, resp) |> group_by(Sinal) |>
+  mutate(n_item = sum(n), p = n / n_item * 100) |> ungroup()
+tab_it <- t_itens |> select(Sinal, n_item, resp, p) |>
+  pivot_wider(names_from = resp, values_from = p) |>
+  mutate(`Muitas vezes ou mais (%)` = `Muitas vezes` + `A maior parte do tempo`) |>
+  arrange(desc(`Muitas vezes ou mais (%)`)) |>
+  rename(`N (válidos)` = n_item)
+tabela(tab_it)
+```
+
+```{r}
+#| label: fig-itens
+#| fig-cap: "Frequência dos sinais de ansiedade"
+#| fig-height: 4.2
+ordem <- tab_it$Sinal
+t_itens |> mutate(Sinal = factor(Sinal, levels = rev(ordem))) |>
+  ggplot(aes(x = p, y = Sinal, fill = resp)) +
+  geom_col(width = 0.7, colour = "white", linewidth = 0.5, position = position_stack(reverse = TRUE)) +
+  scale_fill_manual(values = c("#cce3fd", "#84b9f3", "#2370cd", "#0e3d7e"), name = NULL) +
+  scale_x_continuous(labels = function(x) paste0(x, "%"), expand = expansion(mult = c(0, 0.04))) +
+  scale_y_discrete(labels = function(x) str_wrap(x, 28)) +
+  guides(fill = guide_legend(nrow = 2)) +
+  labs(x = "% de alunos", y = NULL) +
+  theme(panel.grid.major.y = element_blank())
+```
+
+O sinal mais frequente é o `r tolower(ordem[1])`: `r f1(tab_it[[7]][1])`% dos alunos sentiram-no muitas vezes ou a maior parte do tempo. Os menos frequentes são `r tolower(ordem[7])` (`r f1(tab_it[[7]][7])`%) e `r tolower(ordem[6])` (`r f1(tab_it[[7]][6])`%).
+
+Somámos os sete itens num índice de ansiedade de 0 a 21 pontos, para os `r n_ans` alunos que responderam a todos. Estes sete itens formam a parte de ansiedade da EADS-21, uma escala que mede depressão, ansiedade e stress e que tem versão portuguesa (Pais-Ribeiro, Honrado e Leal, 2004). Agrupámos os alunos em cinco níveis com pontos de corte usados para a versão de 21 itens. Esta classificação é só indicativa e não substitui uma avaliação clínica.
+
+```{r}
+#| label: tbl-nivel
+#| tbl-cap: "Alunos por nível de ansiedade"
+tabela(freq(bd$nivel_ansiedade, "Nível de ansiedade"))
+```
+
+```{r}
+#| label: fig-ans
+#| fig-cap: "Distribuição do índice de ansiedade (0-21)"
+#| fig-height: 3.4
+bd |> filter(!is.na(ansiedade)) |>
+  ggplot(aes(x = ansiedade)) +
+  geom_histogram(binwidth = 1, fill = azul, colour = "white", linewidth = 0.6) +
+  scale_x_continuous(breaks = seq(0, 21, 3)) +
+  labs(x = "Índice de ansiedade (0 = nenhum sinal, 21 = todos sempre)", y = "N.º de alunos")
+```
+
+```{r}
+p_normal <- mean(bd$nivel_ansiedade == "Normal", na.rm = TRUE) * 100
+p_sev    <- mean(bd$nivel_ansiedade[!is.na(bd$nivel_ansiedade)] %in% c("Severa", "Extremamente severa")) * 100
+```
+
+`r f1(p_normal)`% dos alunos estão no nível normal e o índice médio é `r f1(mean(bd$ansiedade, na.rm=TRUE))` pontos (mediana `r median(bd$ansiedade, na.rm=TRUE)`). Mesmo assim, `r sum(bd$nivel_ansiedade %in% c("Severa", "Extremamente severa"))` alunos (`r f1(p_sev)`%) têm ansiedade severa ou extremamente severa, quase 1 em cada 5, e `r sum(bd$ansiedade == 0, na.rm = TRUE)` não assinalaram nenhum sinal.
+
+# Atividade física
+
+```{r}
+#| label: fig-af
+#| fig-cap: "Dias, na última semana, com pelo menos 60 minutos de atividade física (alunos que responderam)"
+#| fig-height: 3.4
+tibble(atividade_fisica = af_resp) |> count(atividade_fisica) |> mutate(p = n / sum(n) * 100) |>
+  ggplot(aes(x = factor(atividade_fisica), y = n)) +
+  geom_col(width = 0.7, fill = azul) +
+  geom_text(aes(label = paste0(f1(p), "%")), vjust = -0.4, size = 3.2) +
+  scale_y_continuous(expand = expansion(mult = c(0, .12))) +
+  labs(x = "N.º de dias", y = "N.º de alunos")
+```
+
+```{r}
+af <- bd$atividade_fisica
+```
+
+A Organização Mundial da Saúde recomenda que os jovens façam pelo menos 60 minutos de atividade física por dia (OMS, 2020). Só `r f1(mean(af_resp == 7)*100)`% dos alunos que responderam o fizeram na semana anterior. Entre os que responderam, o mais comum foi `r names(which.max(table(af_resp)))` dias (média de `r f1(mean(af_resp))` dias) e `r f1(mean(af_resp == 0)*100)`% não praticaram em nenhum dia. O gráfico mostra só os `r length(af_resp)` alunos que responderam. Os `r n_omissos_af` que não responderam ficaram com o valor `r mediana_af` (a mediana) apenas nas análises que cruzam a atividade física com outras variáveis.
+
+# Bem-estar, ansiedade e atividade física: diferenças e ligações
+
+## Diferenças entre géneros
+
+```{r}
+#| label: tbl-genero-biv
+#| tbl-cap: "Satisfação com a vida, ansiedade e atividade física por género (as médias usam só os alunos que responderam a cada pergunta)"
+tb <- bd |> group_by(Género = genero) |>
+  summarise(`N (alunos)` = n(),
+            `Satisfação: média` = mean(satisfacao_vida, na.rm = TRUE),
+            `Satisfação: mediana` = format(median(satisfacao_vida, na.rm = TRUE)),
+            `Satisfação: desvio-padrão` = sd(satisfacao_vida, na.rm = TRUE),
+            `Ansiedade: média` = mean(ansiedade, na.rm = TRUE),
+            `Ativ. física: média (dias)` = mean(af_resp, na.rm = TRUE))
+tabela(tb, 1)
+```
+
+```{r}
+#| label: fig-sat-genero
+#| fig-cap: "Satisfação com a vida por género"
+#| fig-height: 3.6
+bd |> filter(!is.na(satisfacao_vida)) |>
+  ggplot(aes(x = genero, y = satisfacao_vida, fill = genero)) +
+  geom_boxplot(width = 0.55, show.legend = FALSE, outlier.colour = "grey40", alpha = 0.9) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 2.6, fill = "white") +
+  scale_fill_manual(values = cor_genero) +
+  scale_y_continuous(breaks = seq(0, 10, 2)) +
+  labs(x = NULL, y = "Satisfação com a vida (0-10)",
+       caption = "O losango branco marca a média.")
+```
+
+```{r}
+#| label: tbl-cruz
+#| tbl-cap: "Nível de ansiedade por género (% em cada género, só alunos que responderam aos sete sinais)"
+cr <- bd |> filter(!is.na(nivel_ansiedade)) |>
+  count(genero, nivel_ansiedade) |> group_by(genero) |>
+  mutate(p = n / sum(n) * 100) |> ungroup()
+tab_cr <- cr |> select(-n) |>
+  pivot_wider(names_from = genero, values_from = p, values_fill = 0) |>
+  rename(`Nível de ansiedade` = nivel_ansiedade)
+tot <- cr |> group_by(genero) |> summarise(n = sum(n))
+tab_cr <- tab_cr |> mutate(`Nível de ansiedade` = as.character(`Nível de ansiedade`),
+                           across(-1, ~ f1(.x)))
+tab_cr <- rbind(tab_cr, c("N (alunos)", tot$n))
+tabela(tab_cr)
+```
+
+```{r}
+#| label: fig-cruz
+#| fig-cap: "Nível de ansiedade por género"
+#| fig-height: 3.8
+cr |> ggplot(aes(x = genero, y = p, fill = fct_rev(nivel_ansiedade))) +
+  geom_col(width = 0.6, colour = "white", linewidth = 0.5) +
+  scale_fill_manual(values = rev(c("#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e")),
+                    name = NULL) +
+  scale_y_continuous(labels = function(x) paste0(x, "%"), expand = expansion(mult = c(0, 0.04))) +
+  scale_x_discrete(labels = function(x) str_wrap(x, 12)) +
+  guides(fill = guide_legend(reverse = TRUE, nrow = 2)) +
+  labs(x = NULL, y = "% de alunos")
+```
+
+```{r}
+g <- tb |> select(Género, sat = `Satisfação: média`, ans = `Ansiedade: média`, af = `Ativ. física: média (dias)`)
+sev <- cr |> filter(nivel_ansiedade %in% c("Severa", "Extremamente severa")) |>
+  group_by(genero) |> summarise(p = sum(p))
+s <- function(gen) sev$p[sev$genero == gen]
+```
+
+As raparigas têm, em média, menos satisfação com a vida (`r f1(g$sat[2])` contra `r f1(g$sat[1])` nos rapazes), mais sinais de ansiedade (índice médio de `r f1(g$ans[2])` contra `r f1(g$ans[1])`) e praticam menos atividade física (`r f1(g$af[2])` contra `r f1(g$af[1])` dias por semana). A ansiedade severa ou extremamente severa afeta `r f1(s("Feminino"))`% das raparigas e `r f1(s("Masculino"))`% dos rapazes.
+
+Os alunos que indicaram "Outro" no género têm a satisfação média mais baixa (`r f1(g$sat[3])`) e a ansiedade média mais alta (`r f1(g$ans[3])`). Como são muito poucos alunos (`r tb[[2]][3]`), estes valores são pouco estáveis.
+
+## Diferenças entre o 3.º ciclo e o secundário
+
+```{r}
+#| label: tbl-ciclo-biv
+#| tbl-cap: "Satisfação com a vida, ansiedade e atividade física por ciclo de escolaridade (as médias e a % usam só os alunos que responderam)"
+tc <- bd |> group_by(`Ciclo` = ciclo) |>
+  summarise(`N (alunos)` = n(),
+            `Satisfação: média` = mean(satisfacao_vida, na.rm = TRUE),
+            `Satisfação: desvio-padrão` = sd(satisfacao_vida, na.rm = TRUE),
+            `Ansiedade: média` = mean(ansiedade, na.rm = TRUE),
+            `Ansiedade severa ou extremamente severa (%)` =
+              mean(nivel_ansiedade[!is.na(nivel_ansiedade)] %in% c("Severa", "Extremamente severa")) * 100,
+            `Ativ. física: média (dias)` = mean(af_resp, na.rm = TRUE))
+tabela(tc, 1)
+```
+
+```{r}
+#| label: tbl-ciclo-genero
+#| tbl-cap: "Cruzamento: ciclo de escolaridade × género (n.º de alunos e % na linha)"
+cg <- table(bd$ciclo, bd$genero)
+cg_p <- prop.table(cg, 1) * 100
+tab_cg <- data.frame(Ciclo = rownames(cg),
+                     matrix(paste0(cg, " (", f1(cg_p), "%)"), nrow = 2,
+                            dimnames = list(NULL, colnames(cg))),
+                     Total = as.character(rowSums(cg)), check.names = FALSE)
+tabela(tab_cg)
+```
+
+Os alunos do secundário estão ligeiramente menos satisfeitos com a vida do que os do 3.º ciclo (`r f1(tc[[3]][2])` contra `r f1(tc[[3]][1])`) e fazem um pouco menos de atividade física, A ansiedade média é parecida nos dois ciclos (`r f1(mean(bd$ansiedade[bd$ciclo == "3.º Ciclo"], na.rm = TRUE))` e `r f1(mean(bd$ansiedade[bd$ciclo == "Ensino secundário"], na.rm = TRUE))`). A percentagem de raparigas também é quase igual nos dois ciclos (`r f1(mean(bd$genero[bd$ciclo == "3.º Ciclo"] == "Feminino")*100)`% e `r f1(mean(bd$genero[bd$ciclo == "Ensino secundário"] == "Feminino")*100)`%), por isso o género não explica estas diferenças.
+
+## A ansiedade e a atividade física ligadas ao bem-estar
+
+```{r}
+vars <- c("Idade" = "idade", "Satisfação com a vida" = "satisfacao_vida",
+          "Atividade física" = "atividade_fisica", "Índice de ansiedade" = "ansiedade")
+cm <- cor(bd[vars], use = "pairwise.complete.obs", method = "spearman")
+dimnames(cm) <- list(names(vars), names(vars))
+r_sa <- cm[2, 4]; r_af_a <- cm[3, 4]; r_af_s <- cm[3, 2]; r_id_s <- cm[1, 2]
+```
+
+```{r}
+#| label: fig-sat-ans
+#| fig-cap: "Satisfação com a vida segundo o nível de ansiedade"
+#| fig-height: 3.6
+bd |> filter(!is.na(nivel_ansiedade), !is.na(satisfacao_vida)) |>
+  ggplot(aes(x = nivel_ansiedade, y = satisfacao_vida)) +
+  geom_jitter(width = 0.2, height = 0, alpha = 0.25, colour = azul, size = 1.2) +
+  stat_summary(fun = mean, geom = "point", size = 3.5, colour = "#0e3d7e") +
+  stat_summary(fun = mean, geom = "line", aes(group = 1), colour = "#0e3d7e", linewidth = 0.8) +
+  scale_y_continuous(breaks = seq(0, 10, 2)) +
+  scale_x_discrete(labels = function(x) str_wrap(x, 12)) +
+  labs(x = "Nível de ansiedade", y = "Satisfação com a vida (0-10)",
+       caption = "Cada ponto claro é um aluno; os pontos escuros ligados são as médias.")
+```
+
+```{r}
+#| label: fig-af-sat
+#| fig-cap: !expr paste0("Satisfação com a vida e ansiedade média segundo os dias de atividade física (inclui os ", n_omissos_af, " alunos com o valor imputado de ", mediana_af, " dias)")
+#| fig-height: 3.4
+bd |> group_by(atividade_fisica) |>
+  summarise(`Satisfação com a vida (0-10)` = mean(satisfacao_vida, na.rm = TRUE),
+            `Índice de ansiedade (0-21)` = mean(ansiedade, na.rm = TRUE)) |>
+  pivot_longer(-atividade_fisica) |>
+  mutate(name = factor(name, levels = c("Satisfação com a vida (0-10)", "Índice de ansiedade (0-21)"))) |>
+  ggplot(aes(x = atividade_fisica, y = value)) +
+  geom_line(colour = azul, linewidth = 0.8) +
+  geom_point(colour = azul, size = 2.4) +
+  facet_wrap(~ name, scales = "free_y") +
+  scale_x_continuous(breaks = 0:7) +
+  scale_y_continuous(labels = function(x) f1(x, 1)) +
+  labs(x = "Dias de atividade física na última semana", y = "Média",
+       caption = "Atenção: cada painel tem a sua escala, ampliada para se verem as diferenças, que são pequenas.")
+```
+
+A relação mais forte é entre a ansiedade e a satisfação com a vida (correlação de `r f1(r_sa, 2)`, numa escala que vai de −1 a 1, em que 0 quer dizer nenhuma relação): quem tem mais sinais de ansiedade dá, em geral, uma nota mais baixa à sua vida. No nível normal de ansiedade a nota média é `r f1(mean(bd$satisfacao_vida[bd$nivel_ansiedade=="Normal"], na.rm=TRUE))`; no nível extremamente severo é `r f1(mean(bd$satisfacao_vida[bd$nivel_ansiedade=="Extremamente severa"], na.rm=TRUE))`.
+
+Os alunos que fazem mais atividade física têm um pouco menos de ansiedade (`r f1(r_af_a, 2)`) e um pouco mais de satisfação (`r f1(r_af_s, 2)`), mas são relações fracas. Os alunos mais velhos estão ligeiramente menos satisfeitos (`r f1(r_id_s, 2)`), o que é coerente com a diferença entre o 3.º ciclo e o secundário.
+
+Estas correlações não mostram que uma variável cause a outra.
+
+# Conclusão
+
+Analisámos as respostas de `r N` alunos da região Norte: `r f1(mean(bd$genero == "Feminino")*100)`% raparigas e `r f1(mean(bd$genero == "Masculino")*100)`% rapazes, com idades entre `r min(bd$idade)` e `r max(bd$idade)` anos (metade tem `r median(bd$idade)` anos ou menos), `r f1(mean(bd$ciclo == "3.º Ciclo")*100)`% no 3.º ciclo e `r f1(mean(bd$ciclo == "Ensino secundário")*100)`% no secundário.
+
+A maioria dos alunos dá uma nota alta à sua vida (média de `r f1(mean(sat, na.rm=TRUE))` em 10) e `r f1(p_normal)`% estão no nível normal de ansiedade. Ainda assim, `r f1(p_sev)`% têm ansiedade severa ou extremamente severa e `r f1(p_baixa)`% dão à sua vida nota 4 ou menos.
+
+As raparigas têm satisfação mais baixa do que os rapazes (`r f1(g$sat[2])` e `r f1(g$sat[1])`), mais ansiedade (`r f1(g$ans[2])` e `r f1(g$ans[1])`) e menos dias de atividade física (`r f1(g$af[2])` e `r f1(g$af[1])`). O grupo "Outro" tem os piores valores (a satisfação mais baixa e a ansiedade mais alta), mas é muito pequeno.
+
+A ansiedade foi a variável mais ligada à satisfação com a vida. Na nossa opinião, isto justifica dar atenção ao apoio psicológico nas escolas. A atividade física também é baixa: só `r f1(mean(af_resp == 7)*100)`% dos que responderam cumprem a recomendação diária.
+
+Limitações: os dados são só da região Norte e de uma parte do questionário, as respostas foram dadas pelos alunos ou pelos seus educadores, os grupos "Outro" e "Prefiro não responder" são pequenos e substituir as respostas em falta da atividade física pela mediana reduz um pouco a variação dessa variável. Há ainda `r n_alerta` alunos com idade pouco habitual para o ciclo (por exemplo, `r n_sec_novos` alunos do secundário com `r min_sec` a 13 anos). Não os alterámos, porque não sabemos se o erro está na idade ou no ciclo.
+
+# Referências {.unnumbered}
+
+Organização Mundial da Saúde (2020). *WHO guidelines on physical activity and sedentary behaviour*. Genebra: OMS.
+
+Pais-Ribeiro, J. L., Honrado, A. e Leal, I. (2004). Contribuição para o estudo da adaptação portuguesa das escalas de ansiedade, depressão e stress (EADS) de 21 itens de Lovibond e Lovibond. *Psicologia, Saúde & Doenças*, 5(2), 229–239.
